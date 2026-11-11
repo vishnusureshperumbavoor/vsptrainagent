@@ -1,0 +1,10 @@
+# Remote GPU node only. Never install these on the thin local host.
+# `vsptrainagents train --backend jarvis` installs the Python packages itself.
+torch>=2.0.0
+transformers>=4.40.0
+peft>=0.10.0
+datasets>=2.18.0
+accelerate>=0.29.0
+huggingface_hub>=0.23.0
+gguf>=0.10.0
+sentencepiece>=0.1.99

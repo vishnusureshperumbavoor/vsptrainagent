@@ -1,0 +1,105 @@
+"""CLI wiring, argument contracts and the cheap ``--plan`` path."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from vsptrainagents.cli import build_parser, main
+
+
+def write_dataset(tmp_path) -> str:
+    path = tmp_path / "train.jsonl"
+    path.write_text(
+        json.dumps({"messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]})
+        + "\n",
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+def test_version_exits_zero(capsys) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--version"])
+
+    assert excinfo.value.code == 0
+    assert "vsptrainagents" in capsys.readouterr().out
+
+
+def test_no_command_prints_help(capsys) -> None:
+    assert main([]) == 0
+    assert "usage:" in capsys.readouterr().out
+
+
+def test_train_plan_does_not_train(tmp_path, capsys) -> None:
+    code = main(["train", "--dataset", write_dataset(tmp_path), "--plan"])
+
+    output = capsys.readouterr().out
+    assert code == 0
+    assert "GPU:" in output
+    assert "Estimate:" in output
+
+
+def test_train_rejects_a_missing_dataset(tmp_path, capsys) -> None:
+    code = main(["train", "--dataset", str(tmp_path / "missing.jsonl"), "--plan"])
+
+    assert code == 1
+    assert "dataset not found" in capsys.readouterr().out
+
+
+def test_train_rejects_a_missing_publish_token(tmp_path, monkeypatch, capsys) -> None:
+    for name in ("HF_TOKEN", "HUGGINGFACE_HUB_TOKEN", "HUGGINGFACEHUB_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
+    code = main(
+        [
+            "train",
+            "--dataset",
+            write_dataset(tmp_path),
+            "--push-to-hf",
+            "org/name",
+        ]
+    )
+
+    assert code == 1
+    assert "Hugging Face write token" in capsys.readouterr().out
+
+
+def test_dataset_parse_command_writes_jsonl(tmp_path) -> None:
+    source = tmp_path / "chat.txt"
+    source.write_text(
+        "12/01/2024, 10:30 - Bob: Hi\n12/01/2024, 10:31 - Alice: Hello there\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "out.jsonl"
+
+    code = main(
+        [
+            "dataset",
+            "parse-whatsapp",
+            "--input",
+            str(source),
+            "--assistant",
+            "Alice",
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert code == 0
+    assert output.exists()
+
+
+def test_parser_registers_every_command_group() -> None:
+    parser = build_parser()
+
+    for command in ("dataset", "train", "gpu", "publish", "doctor"):
+        assert command in parser._subparsers._group_actions[0].choices
+
+
+def test_gpu_parser_accepts_lifecycle_commands() -> None:
+    args = build_parser().parse_args(["gpu", "pause", "42"])
+
+    assert args.gpu_command == "pause"
+    assert args.id == "42"

@@ -1,0 +1,4 @@
+# Thin host runtime. GPU-only packages live in the `train` extra / remote box.
+# The official jarvislabs SDK is optional: pip install "vsptrainagents[jarvis]".
+rich>=12.0.0
+requests>=2.28.0

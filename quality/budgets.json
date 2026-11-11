@@ -1,0 +1,35 @@
+{
+  "$comment": [
+    "RATCHET FILE. Limits may only go DOWN.",
+    "Raising a limit is a deliberate act: it shows up in review as an edit to this file.",
+    "If you need to add a line to a file that is at its cap, extract something first.",
+    "Caps are the size at the time the gate was introduced, not an aspiration."
+  ],
+  "default_file_max": 500,
+  "default_file_warn": 300,
+  "default_function_max": 120,
+  "default_function_warn": 80,
+  "files": {},
+  "functions": {},
+  "vendored": {
+    "$comment": "Frozen third-party code. Do not edit; re-vendor and update the hash instead.",
+    "vendor/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "vendor/jarvis_harness/__init__.py": "44d02e56c8b7eb92854dec5e98b68444f2031c7d596f1f93d499132f8cd968b7",
+    "vendor/jarvis_harness/client.py": "e299352f872cedf0473cc9888c158341b67b0defc5f9d8e599f7fb8805d7bff2",
+    "vendor/jarvis_harness/tunnel.py": "47298d18410035d93a33e1fe09ebd972d19563b976988e067506e01034c0896d"
+  },
+  "duplication": {
+    "$comment": [
+      "Near-duplicate detector (scripts/clone_detection.py).",
+      "max_duplicate_lines is a ratchet too: it may only go down.",
+      "This repository starts at zero; do not raise it."
+    ],
+    "window": 50,
+    "min_tokens": 80,
+    "min_lines": 8,
+    "max_duplicate_lines": 0
+  },
+  "import_exceptions": {
+    "$comment": "Recorded defects, not permissions. This map may only shrink."
+  }
+}

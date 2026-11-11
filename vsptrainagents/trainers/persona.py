@@ -1,0 +1,329 @@
+"""Persona LoRA fine-tuning, merge, GGUF quantization and Hub publishing.
+
+This module is the single implementation used in two places:
+
+* locally, by ``vsptrainagents train --backend local``;
+* on a JarvisLabs GPU, as ``python -m vsptrainagents.trainers.persona``.
+
+Heavy imports (torch, transformers, peft, datasets, huggingface_hub) stay inside
+the functions that need them, so the module is safe to import on a thin host and
+inside tests.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+from vsptrainagents import security
+from vsptrainagents.trainers.gguf import build_llama_cpp, convert_to_gguf
+
+ZERO_SYSTEM_CHAT_TEMPLATE = (
+    "{% for message in messages %}"
+    "{{'<|im_start|>' + message['role'] + '\n' + message['content'] + '<|im_end|>' + '\n'}}"
+    "{% endfor %}"
+    "{% if add_generation_prompt %}"
+    "{{'<|im_start|>assistant\n'}}"
+    "{% endif %}"
+)
+
+START_MARKER = "=== TRAIN_START"
+EPOCH_MARKER = "=== TRAIN_EPOCH"
+SUCCESS_MARKER = "=== TRAIN_SUCCESS"
+FAILED_MARKER = "=== TRAIN_FAILED"
+
+
+def build_sequences(
+    encode: Callable[[str], list[int]],
+    messages: Iterable[dict[str, str]],
+    max_seq_len: int,
+) -> dict[str, list[int]]:
+    """Tokenize one ChatML sample, masking everything except assistant replies."""
+    input_ids: list[int] = []
+    labels: list[int] = []
+    for message in messages:
+        header = f"<|im_start|>{message['role']}\n"
+        body = f"{message['content']}<|im_end|>\n"
+        header_ids = encode(header)
+        body_ids = encode(body)
+        input_ids.extend(header_ids + body_ids)
+        if message.get("role") == "assistant":
+            labels.extend([-100] * len(header_ids))
+            labels.extend(body_ids)
+        else:
+            labels.extend([-100] * (len(header_ids) + len(body_ids)))
+
+    input_ids = input_ids[:max_seq_len]
+    labels = labels[:max_seq_len]
+    return {
+        "input_ids": input_ids,
+        "labels": labels,
+        "attention_mask": [1] * len(input_ids),
+    }
+
+
+def _prepare_model(model_id: str, dtype: Any):
+    from transformers import AutoModelForCausalLM
+
+    try:
+        return AutoModelForCausalLM.from_pretrained(
+            model_id, dtype=dtype, device_map="auto", trust_remote_code=True
+        )
+    except TypeError:  # transformers < 4.56 spells the argument differently
+        return AutoModelForCausalLM.from_pretrained(
+            model_id, torch_dtype=dtype, device_map="auto", trust_remote_code=True
+        )
+
+
+def _attach_lora(model: Any):
+    from peft import LoraConfig, get_peft_model
+
+    config = LoraConfig(
+        r=16,
+        lora_alpha=32,
+        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        lora_dropout=0.05,
+        bias="none",
+        task_type="CAUSAL_LM",
+    )
+    return get_peft_model(model, config)
+
+
+def _tokenize_dataset(
+    dataset_path: str,
+    tokenizer: Any,
+    max_seq_len: int,
+) -> Any:
+    from datasets import load_dataset
+
+    raw_dataset = load_dataset("json", data_files=dataset_path, split="train")
+
+    def preprocess(example: dict[str, Any]) -> dict[str, list[int]]:
+        return build_sequences(
+            lambda text: tokenizer.encode(text, add_special_tokens=False),
+            example["messages"],
+            max_seq_len,
+        )
+
+    return raw_dataset.map(preprocess, remove_columns=raw_dataset.column_names)
+
+
+def _trainer(model: Any, tokenized: Any, tokenizer: Any, args: Any):
+    from transformers import DataCollatorForSeq2Seq, Trainer, TrainerCallback, TrainingArguments
+
+    class MarkerCallback(TrainerCallback):
+        """Emit a parseable line per logged step so the CLI can follow the run."""
+
+        def on_log(self, training_args, state, control, logs=None, **kwargs):  # noqa: ANN001
+            if logs and "loss" in logs:
+                epoch = state.epoch or 0.0
+                print(
+                    f"{EPOCH_MARKER}: {epoch:.2f}/{training_args.num_train_epochs} "
+                    f"loss={float(logs['loss']):.4f}",
+                    flush=True,
+                )
+            return control
+
+    collator = DataCollatorForSeq2Seq(
+        tokenizer=tokenizer, model=model, padding=True, pad_to_multiple_of=8
+    )
+    training_args = TrainingArguments(
+        output_dir=args["output_dir"],
+        num_train_epochs=args["epochs"],
+        per_device_train_batch_size=args["batch_size"],
+        gradient_accumulation_steps=args["grad_accum"],
+        learning_rate=args["learning_rate"],
+        warmup_steps=10,
+        lr_scheduler_type="cosine",
+        fp16=args["fp16"],
+        bf16=args["bf16"],
+        logging_steps=1,
+        save_strategy="no",
+        report_to="none",
+    )
+    return Trainer(
+        model=model,
+        train_dataset=tokenized,
+        data_collator=collator,
+        args=training_args,
+        callbacks=[MarkerCallback()],
+    )
+
+
+def _publish(
+    merged_dir: Path,
+    repo_id: str,
+    token: str,
+    name: str,
+    base_model: str,
+    dataset: str,
+    quant_type: str,
+    private: bool,
+) -> dict[str, Any]:
+    from vsptrainagents.hub.publisher import publish_training_output
+
+    return publish_training_output(
+        merged_dir,
+        repo_id,
+        name=name,
+        base_model=base_model,
+        dataset=dataset,
+        quantize=quant_type or None,
+        token=token,
+        private=private,
+    )
+
+
+def train_persona(
+    dataset_path: str,
+    base_model: str = "Qwen/Qwen2.5-0.5B-Instruct",
+    output_dir: str = "./vsp_model_output",
+    epochs: int = 3,
+    batch_size: int = 4,
+    grad_accum: int = 2,
+    lr: float = 2e-4,
+    max_seq_len: int = 1024,
+    repo_id: str | None = None,
+    hf_token: str | None = None,
+    quant_type: str = "q4_k_m",
+    private: bool = True,
+    llama_dir: str = "/tmp/vsptrainagents-llama.cpp",
+    name: str = "persona",
+) -> dict[str, Any]:
+    """Train, merge, optionally quantize to GGUF, and optionally publish."""
+    import torch
+    from transformers import AutoTokenizer
+
+    security.validate_dataset_path(dataset_path)
+    security.validate_model_id(base_model)
+    if quant_type:
+        quant_type = security.validate_quant_type(quant_type)
+    token = security.require_hf_token(hf_token) if repo_id else ""
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"
+    print(f"🚀 Persona fine-tuning on {device} ({gpu_name})", flush=True)
+    print(f"{START_MARKER}: {base_model} on {dataset_path}", flush=True)
+
+    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True)
+    tokenizer.chat_template = ZERO_SYSTEM_CHAT_TEMPLATE
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    tokenized = _tokenize_dataset(dataset_path, tokenizer, max_seq_len)
+
+    if torch.cuda.is_available():
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    else:
+        dtype = torch.float32
+    model = _attach_lora(_prepare_model(base_model, dtype))
+    trainer = _trainer(
+        model,
+        tokenized,
+        tokenizer,
+        {
+            "output_dir": output_dir,
+            "epochs": epochs,
+            "batch_size": batch_size,
+            "grad_accum": grad_accum,
+            "learning_rate": lr,
+            "fp16": dtype == torch.float16,
+            "bf16": dtype == torch.bfloat16,
+        },
+    )
+
+    print("⚡ Beginning supervised fine-tuning...", flush=True)
+    trainer.train()
+
+    print("🧬 Merging the LoRA adapter into the base weights...", flush=True)
+    merged_model = model.merge_and_unload()
+    merged_dir = Path(output_dir) / "merged"
+    merged_dir.mkdir(parents=True, exist_ok=True)
+    merged_model.save_pretrained(merged_dir, safe_serialization=True)
+    tokenizer.save_pretrained(merged_dir)
+
+    gguf_path: Path | None = None
+    if quant_type:
+        llama_root = build_llama_cpp(llama_dir)
+        gguf_path = convert_to_gguf(merged_dir, llama_root, quant_type)
+
+    published = None
+    if repo_id:
+        published = _publish(
+            merged_dir,
+            repo_id,
+            token,
+            name,
+            base_model,
+            dataset_path,
+            quant_type,
+            private,
+        )
+        print(f"🎉 Published: {published['url']}", flush=True)
+
+    result = {
+        "status": "success",
+        "merged_dir": str(merged_dir),
+        "gguf_path": str(gguf_path) if gguf_path else None,
+        "repo_id": published["repo_id"] if published else None,
+    }
+    print(f"{SUCCESS_MARKER}: merged={result['merged_dir']} gguf={result['gguf_path']}", flush=True)
+    return result
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m vsptrainagents.trainers.persona",
+        description="Fine-tune a persona model, merge LoRA, quantize and publish.",
+    )
+    parser.add_argument("--dataset", required=True)
+    parser.add_argument("--name", default="persona")
+    parser.add_argument("--base-model", default="Qwen/Qwen2.5-0.5B-Instruct")
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--grad-accum", type=int, default=2)
+    parser.add_argument("--lr", type=float, default=2e-4)
+    parser.add_argument("--max-seq-len", type=int, default=1024)
+    parser.add_argument("--quantize", default="q4_k_m")
+    parser.add_argument("--push-to-hf", default=None)
+    parser.add_argument("--private", action="store_true", default=True)
+    parser.add_argument("--public", dest="private", action="store_false")
+    parser.add_argument("--llama-dir", default="/tmp/vsptrainagents-llama.cpp")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+    try:
+        train_persona(
+            dataset_path=args.dataset,
+            base_model=args.base_model,
+            output_dir=args.output_dir,
+            epochs=args.epochs,
+            batch_size=args.batch_size,
+            grad_accum=args.grad_accum,
+            lr=args.lr,
+            max_seq_len=args.max_seq_len,
+            repo_id=args.push_to_hf or None,
+            hf_token=os.getenv("HF_TOKEN"),
+            quant_type=args.quantize,
+            private=args.private,
+            llama_dir=args.llama_dir,
+            name=args.name,
+        )
+    except Exception as exc:  # noqa: BLE001 - the marker is the contract with the CLI
+        import traceback
+
+        traceback.print_exc()
+        print(f"{FAILED_MARKER}: {security.redact_secrets(str(exc))}", flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

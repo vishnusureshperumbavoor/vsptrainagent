@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Build outputs
+build/
+dist/
+*.egg-info/
+
+# Caches
+.pytest_cache/
+.ruff_cache/
+
+# Environment variables and secrets
+.env
+.env.local
+*.secret
+
+# Training artifacts (never commit weights or datasets)
+vsp_model_output/
+artifacts/
+*.gguf
+*.safetensors
+*.bin
+
+# llama.cpp build tree used for GGUF conversion
+llama.cpp/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
