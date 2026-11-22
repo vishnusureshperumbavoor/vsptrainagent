@@ -8,7 +8,7 @@ transport is vendored, frozen by sha256, and the CLI is self-contained.
 
 It covers the full persona-model workflow:
 
-1. **Prepare data** — parse WhatsApp exports into ChatML JSONL, mask PII,
+1. **Prepare data** — normalize chat exports into ChatML JSONL, mask PII,
    deduplicate and sanitize.
 2. **Plan before spending** — validate the spec and print a GPU/INR estimate
    before provisioning anything.
@@ -57,18 +57,14 @@ See [SECURITY.md](SECURITY.md) and [AGENTS.md](AGENTS.md).
 ### 1. Prepare a dataset
 
 ```bash
-vsptrainagents dataset parse-whatsapp \
-  -i ./assets/whatsapp_chats/ \
-  -a "Your Name,Your Alias" \
-  -o ./train_persona.jsonl
-
 vsptrainagents dataset clean \
   -i ./train_persona.jsonl \
-  -o ./train_persona_clean.jsonl
+  -o ./train_persona_clean.jsonl \
+  --mask-pii
 ```
 
-Phone numbers and emails are masked by default. `dataset clean` drops repeated
-answers, code dumps, oversized URLs and short filler turns.
+`dataset clean` drops repeated answers, code dumps, oversized URLs and short
+filler turns; `--mask-pii` redacts phone numbers and emails.
 
 ### 2. Plan, then train on a JarvisLabs GPU
 
@@ -130,7 +126,7 @@ vsptrainagents gpu pause
 | :--- | :--- |
 | `vsptrainagents/cli.py` | Argument wiring only |
 | `vsptrainagents/commands/` | One module per command group |
-| `vsptrainagents/datasets/` | Pure text transforms (WhatsApp → ChatML, cleaning) |
+| `vsptrainagents/datasets/` | Pure text transforms (cleaning, PII masking) |
 | `vsptrainagents/trainers/` | Planner (pure), persona trainer, GGUF bridge |
 | `vsptrainagents/hub/` | Model cards and Hub publishing |
 | `vsptrainagents/transport/` | Adapter over the vendored Jarvis harness |

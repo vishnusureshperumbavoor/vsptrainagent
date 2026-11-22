@@ -66,31 +66,6 @@ def test_train_rejects_a_missing_publish_token(tmp_path, monkeypatch, capsys) ->
     assert "Hugging Face write token" in capsys.readouterr().out
 
 
-def test_dataset_parse_command_writes_jsonl(tmp_path) -> None:
-    source = tmp_path / "chat.txt"
-    source.write_text(
-        "12/01/2024, 10:30 - Bob: Hi\n12/01/2024, 10:31 - Alice: Hello there\n",
-        encoding="utf-8",
-    )
-    output = tmp_path / "out.jsonl"
-
-    code = main(
-        [
-            "dataset",
-            "parse-whatsapp",
-            "--input",
-            str(source),
-            "--assistant",
-            "Alice",
-            "--output",
-            str(output),
-        ]
-    )
-
-    assert code == 0
-    assert output.exists()
-
-
 def test_parser_registers_every_command_group() -> None:
     parser = build_parser()
 

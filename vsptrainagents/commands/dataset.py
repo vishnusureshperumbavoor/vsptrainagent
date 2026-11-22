@@ -5,24 +5,7 @@ from __future__ import annotations
 import argparse
 
 from vsptrainagents.commands.common import error, info, success
-from vsptrainagents.datasets import clean_jsonl, parse_whatsapp_chats
-
-
-def cmd_parse_whatsapp(args: argparse.Namespace) -> int:
-    info(f"Parsing WhatsApp exports from '{args.input}' for '{args.assistant}'...")
-    try:
-        dialogues = parse_whatsapp_chats(
-            input_path=args.input,
-            assistant_names=args.assistant,
-            output_path=args.output,
-            mask_private_info=not args.no_mask_pii,
-            max_turns=args.max_turns,
-        )
-    except (FileNotFoundError, OSError, ValueError) as exc:
-        error(str(exc))
-        return 1
-    success(f"Generated {len(dialogues)} dialogue samples -> {args.output}")
-    return 0
+from vsptrainagents.datasets import clean_jsonl
 
 
 def cmd_clean(args: argparse.Namespace) -> int:
@@ -59,14 +42,6 @@ def cmd_clean(args: argparse.Namespace) -> int:
 def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("dataset", help="Prepare and sanitize training data")
     dataset = parser.add_subparsers(dest="dataset_command")
-
-    whatsapp = dataset.add_parser("parse-whatsapp", help="Parse WhatsApp exports to ChatML JSONL")
-    whatsapp.add_argument("-i", "--input", required=True, help="A .txt export or a directory")
-    whatsapp.add_argument("-a", "--assistant", required=True, help="Your name (comma-separated aliases)")
-    whatsapp.add_argument("-o", "--output", default="train_persona.jsonl")
-    whatsapp.add_argument("--no-mask-pii", action="store_true", help="Do not mask phones/emails")
-    whatsapp.add_argument("--max-turns", type=int, default=24)
-    whatsapp.set_defaults(func=cmd_parse_whatsapp)
 
     clean = dataset.add_parser("clean", help="Deduplicate and sanitize a ChatML JSONL dataset")
     clean.add_argument("-i", "--input", required=True)

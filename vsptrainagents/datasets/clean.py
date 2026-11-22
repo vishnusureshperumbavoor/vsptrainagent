@@ -1,7 +1,7 @@
 """
 Persona Dataset Cleaner, Deduplicator & Sanitizer
 =================================================
-Turns raw ChatML JSONL (e.g. WhatsApp exports or mixed synthetic data) into a
+Turns raw ChatML JSONL (from any source or mixed synthetic data) into a
 compact, non-repetitive training set. The goal is to stop small models from
 mode-collapsing into a handful of memorized FAQ answers.
 
@@ -18,10 +18,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-try:
-    from .whatsapp import mask_pii
-except ImportError:  # pragma: no cover - direct module execution
-    from whatsapp import mask_pii
+from .pii import mask_pii
 
 DEFAULT_MAX_CHARS = 700
 DEFAULT_MIN_2TURN_ANSWER = 8

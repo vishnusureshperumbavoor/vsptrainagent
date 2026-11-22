@@ -117,7 +117,7 @@ them in both places and add a test.
 
 | File | Covers |
 | :--- | :--- |
-| `tests/test_datasets.py` | WhatsApp parsing, PII masking, cleaning |
+| `tests/test_datasets.py` | PII masking and cleaning |
 | `tests/test_planner.py` | CPU-only validation, VRAM and cost estimation |
 | `tests/test_security.py` | redaction, allow-lists, mode-600 writes |
 | `tests/test_persona_contract.py` | loss masking, truncation, remote command quoting |

@@ -12,7 +12,6 @@ __all__ = [
     "clean_jsonl",
     "clean_samples",
     "mask_pii",
-    "parse_whatsapp_chats",
     "plan_training",
     "train_persona",
     "__version__",
@@ -21,10 +20,10 @@ __all__ = [
 
 def __getattr__(name: str):
     """Lazy exports keep ``python -m vsptrainagents.trainers.persona`` cheap."""
-    if name in {"parse_whatsapp_chats", "mask_pii"}:
-        from vsptrainagents.datasets.whatsapp import mask_pii, parse_whatsapp_chats
+    if name == "mask_pii":
+        from vsptrainagents.datasets.pii import mask_pii
 
-        return {"parse_whatsapp_chats": parse_whatsapp_chats, "mask_pii": mask_pii}[name]
+        return mask_pii
     if name in {"clean_jsonl", "clean_samples"}:
         from vsptrainagents.datasets.clean import clean_jsonl, clean_samples
 

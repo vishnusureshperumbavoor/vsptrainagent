@@ -1,16 +1,10 @@
-"""Dataset parsing, PII masking and cleaning."""
+"""Dataset PII masking and cleaning."""
 
 from __future__ import annotations
 
 import json
 
-from vsptrainagents.datasets import clean_jsonl, clean_samples, mask_pii, parse_whatsapp_chats
-
-CHAT = """12/01/2024, 10:30 - Bob: Hi, my number is 9876543210
-12/01/2024, 10:31 - Alice: Hello! I will call you.
-12/01/2024, 10:32 - Bob: Thanks, mail me at bob@example.com
-12/01/2024, 10:33 - Alice: Sent you an email.
-"""
+from vsptrainagents.datasets import clean_jsonl, clean_samples, mask_pii
 
 
 def test_mask_pii_hides_phones_and_emails() -> None:
@@ -20,30 +14,6 @@ def test_mask_pii_hides_phones_and_emails() -> None:
     assert "bob@example.com" not in masked
     assert "[PHONE]" in masked
     assert "[EMAIL]" in masked
-
-
-def test_whatsapp_export_becomes_chatml(tmp_path) -> None:
-    source = tmp_path / "chat.txt"
-    source.write_text(CHAT, encoding="utf-8")
-    output = tmp_path / "dataset.jsonl"
-
-    dialogues = parse_whatsapp_chats(source, "Alice", output)
-
-    assert dialogues
-    assert dialogues[0]["messages"][-1]["role"] == "assistant"
-    assert all(message["role"] in {"user", "assistant"} for message in dialogues[0]["messages"])
-    written = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
-    assert written == dialogues
-
-
-def test_whatsapp_parser_can_keep_pii_when_asked(tmp_path) -> None:
-    source = tmp_path / "chat.txt"
-    source.write_text(CHAT, encoding="utf-8")
-
-    dialogues = parse_whatsapp_chats(source, "Alice", mask_private_info=False)
-
-    text = json.dumps(dialogues)
-    assert "9876543210" in text
 
 
 def test_clean_samples_drops_duplicates_and_code() -> None:
