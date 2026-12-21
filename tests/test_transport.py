@@ -197,12 +197,37 @@ def test_create_refreshes_credentials_and_carries_the_password() -> None:
         }
     ]
     transport = JarvisTransport(client=client)
+    transport._rest_hints = lambda: {}
 
     transport.create("A30")
 
     assert captured[0]["machine_id"] == "99"
     assert captured[0]["password"] == "pw-old"
     assert captured[0]["jupyter_url"] == "https://jupyter.example/lab"
+
+
+def test_refresh_prefers_the_rest_password_over_the_carried_one() -> None:
+    client = FakeClient(saved={"old": {"password": "pw-old"}})
+    captured: list[dict] = []
+    client.register_instance = lambda **kwargs: captured.append(kwargs) or kwargs
+    client.list_instances = lambda: [
+        {
+            "machine_id": "99",
+            "status": "Running",
+            "host": "5.6.7.8",
+            "user": "root",
+            "port": 22,
+            "gpu_type": "A30",
+            "name": "x",
+            "jupyter_url": "https://jupyter.example/lab",
+        }
+    ]
+    transport = JarvisTransport(client=client)
+    transport._rest_hints = lambda: {"99": {"password": "pw-rest"}}
+
+    transport.resume("99")
+
+    assert captured[0]["password"] == "pw-rest"
 
 
 def test_upload_via_jupyter_skips_scp(tmp_path, monkeypatch) -> None:

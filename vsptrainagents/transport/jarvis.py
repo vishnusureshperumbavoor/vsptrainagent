@@ -87,12 +87,42 @@ class JarvisTransport:
                 return record
         return None
 
+    def _rest_hints(self) -> dict[str, dict[str, Any]]:
+        """Current per-instance REST fields (notably the Jupyter password).
+
+        The SDK instance objects carry no password attribute and the
+        vendor's REST mapping drops it, but ``/users/fetch`` returns it —
+        and it rotates whenever resume allocates a new machine.
+        """
+        token = getattr(self.client, "token", None)
+        if not token:
+            return {}
+        try:
+            import requests
+
+            response = requests.get(
+                "https://backendn.jarvislabs.net/users/fetch",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=15,
+            )
+            if not response.ok:
+                return {}
+            hints: dict[str, dict[str, Any]] = {}
+            for inst in response.json().get("instances", []) or []:
+                if isinstance(inst, dict) and inst.get("machine_id"):
+                    hints[str(inst["machine_id"])] = inst
+            return hints
+        except Exception:  # noqa: BLE001 - hints are best-effort
+            return {}
+
     def _refresh_credentials(self) -> None:
         """Re-register the running instance so Jupyter creds survive resume.
 
-        Resume reallocates the machine_id, and the vendor's list pruning
-        then deletes the saved record under the old id — credentials
-        included. Carry the last known password over to the new record.
+        Resume reallocates the machine_id (and rotates the Jupyter
+        password), and the vendor's list pruning then deletes the saved
+        record under the old id — credentials included. Re-register the
+        running instance, preferring the REST API's current password and
+        falling back to the last saved one.
         """
         register = getattr(self.client, "register_instance", None)
         if register is None:
@@ -105,12 +135,17 @@ class JarvisTransport:
             instances = self.client.list_instances()
         except Exception:  # noqa: BLE001 - best-effort refresh
             return
+        hints = self._rest_hints()
         for inst in instances or []:
             if not isinstance(inst, dict):
                 continue
             if str(inst.get("status", "")).lower() != "running":
                 continue
-            if not inst.get("jupyter_url") or not inst.get("host"):
+            if not inst.get("host"):
+                continue
+            hint = hints.get(str(inst.get("machine_id", "")), {})
+            jupyter_url = inst.get("jupyter_url") or hint.get("url")
+            if not jupyter_url:
                 continue
             try:
                 register(
@@ -121,8 +156,8 @@ class JarvisTransport:
                     port=int(inst.get("port", 22) or 22),
                     gpu_type=inst.get("gpu_type", "Unknown"),
                     status="Running",
-                    jupyter_url=inst["jupyter_url"],
-                    password=inst.get("password") or saved_password,
+                    jupyter_url=jupyter_url,
+                    password=inst.get("password") or hint.get("password") or saved_password,
                 )
             except Exception:  # noqa: BLE001 - best-effort refresh
                 pass
