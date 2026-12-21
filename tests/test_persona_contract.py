@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from vsptrainagents.jobs import JobLayout, _parse_exit, build_remote_command
 from vsptrainagents.trainers.persona import build_arg_parser, build_sequences
 from vsptrainagents.trainers.planner import TrainingSpec
@@ -95,3 +97,84 @@ def test_remote_arg_parser_accepts_the_documented_flags() -> None:
     assert args.push_to_hf == "org/name"
     assert args.private is False
     assert args.quantize == "q4_k_m"
+
+
+def test_remote_arg_parser_accepts_the_eval_gate_flags() -> None:
+    args = build_arg_parser().parse_args(
+        [
+            "--dataset",
+            "/tmp/data.jsonl",
+            "--output-dir",
+            "/tmp/out",
+            "--eval-dataset",
+            "/tmp/eval.jsonl",
+            "--group-key",
+            "patient_id",
+            "--allow-eval-regression",
+        ]
+    )
+
+    assert args.eval_dataset == "/tmp/eval.jsonl"
+    assert args.group_key == "patient_id"
+    assert args.allow_eval_regression is True
+
+
+def test_remote_command_includes_the_eval_gate_flags() -> None:
+    spec = TrainingSpec(
+        name="run",
+        dataset="/tmp/data.jsonl",
+        eval_dataset="/tmp/eval.jsonl",
+        group_key="patient_id",
+        require_improvement=False,
+    )
+    layout = JobLayout(job_id="run-abc")
+
+    command = build_remote_command(spec, layout)
+
+    assert f"--eval-dataset {layout.eval_dataset}" in command
+    assert "--group-key patient_id" in command
+    assert "--allow-eval-regression" in command
+
+
+def _gate(tmp_path, tuned: float, *, require: bool):
+    """Run the gate against a stubbed loss (no torch on the thin host)."""
+    import vsptrainagents.trainers.persona as persona
+
+    original = persona._evaluate_loss
+    persona._evaluate_loss = lambda _model, _tokenized, _collator: tuned
+    try:
+        return persona._record_eval_gate(
+            object(),
+            [{}] * 3,
+            collator=None,
+            baseline_loss=2.0,
+            output_dir=str(tmp_path),
+            require_improvement=require,
+        )
+    finally:
+        persona._evaluate_loss = original
+
+
+def test_eval_gate_writes_a_receipt_when_tuning_helps(tmp_path) -> None:
+    metrics = _gate(tmp_path, tuned=1.0, require=True)
+
+    assert metrics["baseline_eval_loss"] == 2.0
+    assert metrics["tuned_eval_loss"] == 1.0
+    assert metrics["eval_loss_improvement"] == 1.0
+    receipt = json.loads((tmp_path / "metrics.json").read_text(encoding="utf-8"))
+    assert receipt == metrics
+
+
+def test_eval_gate_vetoes_a_regression_but_still_writes_the_receipt(tmp_path) -> None:
+    with pytest.raises(RuntimeError, match="eval gate failed"):
+        _gate(tmp_path, tuned=3.0, require=True)
+
+    receipt = json.loads((tmp_path / "metrics.json").read_text(encoding="utf-8"))
+    assert receipt["tuned_eval_loss"] == 3.0
+    assert receipt["eval_loss_improvement"] == -1.0
+
+
+def test_eval_gate_can_allow_a_regression_explicitly(tmp_path) -> None:
+    metrics = _gate(tmp_path, tuned=3.0, require=False)
+
+    assert metrics["eval_loss_improvement"] == -1.0

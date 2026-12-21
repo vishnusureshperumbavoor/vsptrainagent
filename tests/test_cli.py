@@ -73,6 +73,70 @@ def test_parser_registers_every_command_group() -> None:
         assert command in parser._subparsers._group_actions[0].choices
 
 
+def test_dataset_split_and_audit_commands(tmp_path, capsys) -> None:
+    source = tmp_path / "all.jsonl"
+    source.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "messages": [
+                        {"role": "user", "content": f"prompt {i}"},
+                        {"role": "assistant", "content": f"answer {i}"},
+                    ]
+                }
+            )
+            for i in range(10)
+        ),
+        encoding="utf-8",
+    )
+
+    split_code = main(
+        [
+            "dataset",
+            "split",
+            "-i",
+            str(source),
+            "--train-out",
+            str(tmp_path / "train.jsonl"),
+            "--test-out",
+            str(tmp_path / "test.jsonl"),
+        ]
+    )
+    audit_code = main(["dataset", "audit", "-i", str(tmp_path / "train.jsonl")])
+
+    output = capsys.readouterr().out
+    assert split_code == 0
+    assert audit_code == 0
+    assert '"group_overlap": 0' in output
+    assert (tmp_path / "test.jsonl").exists()
+
+
+def test_train_plan_reports_the_eval_gate(tmp_path, capsys) -> None:
+    held_out = tmp_path / "eval.jsonl"
+    held_out.write_text(
+        json.dumps({"messages": [{"role": "user", "content": "other"}, {"role": "assistant", "content": "reply"}]})
+        + "\n",
+        encoding="utf-8",
+    )
+
+    code = main(
+        ["train", "--dataset", write_dataset(tmp_path), "--eval-dataset", str(held_out), "--plan"]
+    )
+
+    assert code == 0
+    assert "held-out eval" in capsys.readouterr().out
+
+
+def test_train_plan_rejects_a_leaky_eval_dataset(tmp_path, capsys) -> None:
+    code = main(
+        ["train", "--dataset", write_dataset(tmp_path), "--eval-dataset", write_dataset(tmp_path), "--plan"]
+    )
+
+    output = capsys.readouterr().out
+    assert code == 1
+    assert "overlap" in output
+
+
 def test_gpu_parser_accepts_lifecycle_commands() -> None:
     args = build_parser().parse_args(["gpu", "pause", "42"])
 

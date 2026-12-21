@@ -32,6 +32,9 @@ def build_spec(args: argparse.Namespace) -> TrainingSpec:
         auto_pause=args.auto_pause,
         download=args.download,
         download_dir=args.download_dir,
+        eval_dataset=args.eval_dataset,
+        group_key=args.group_key,
+        require_improvement=not args.allow_eval_regression,
     )
     try:
         spec.dataset_samples = security.count_jsonl_lines(security.validate_dataset_path(spec.dataset))
@@ -57,6 +60,9 @@ def _local_run(spec: TrainingSpec, args: argparse.Namespace, token: str) -> int:
             private=spec.private,
             llama_dir=args.llama_dir,
             name=spec.name,
+            eval_dataset=spec.eval_dataset,
+            group_key=spec.group_key,
+            require_improvement=spec.require_improvement,
         )
     except Exception as exc:  # noqa: BLE001 - the CLI must print a sentence, not a traceback
         error(security.redact_secrets(str(exc)))
@@ -64,6 +70,8 @@ def _local_run(spec: TrainingSpec, args: argparse.Namespace, token: str) -> int:
     success(f"Merged model: {result['merged_dir']}")
     if result.get("gguf_path"):
         success(f"GGUF artifact: {result['gguf_path']}")
+    if result.get("metrics"):
+        success(f"Eval gate metrics: {result['metrics']}")
     return 0
 
 
@@ -149,4 +157,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument("--no-auto-pause", dest="auto_pause", action="store_false")
     parser.add_argument("--download", action="store_true", help="Download artifacts after a remote run")
     parser.add_argument("--download-dir", default="./vsp_model_output")
+    parser.add_argument(
+        "--eval-dataset",
+        help="Held-out JSONL; the tuned model must beat baseline eval loss to publish",
+    )
+    parser.add_argument("--group-key", help="Top-level field identifying a leakage group")
+    parser.add_argument(
+        "--allow-eval-regression",
+        action="store_true",
+        help="Publish even when tuned eval loss does not beat the baseline",
+    )
     parser.set_defaults(func=cmd_train)

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from vsptrainagents import security
+from vsptrainagents.datasets.audit import find_group_overlap, load_jsonl
 
 GPU_VRAM_GB = {
     "L4": 24,
@@ -66,6 +67,9 @@ class TrainingSpec:
     download: bool = False
     download_dir: str = "./vsp_model_output"
     dataset_samples: int | None = None
+    eval_dataset: str | None = None
+    group_key: str | None = None
+    require_improvement: bool = True
     extra_reasons: list[str] = field(default_factory=list)
 
 
@@ -167,6 +171,31 @@ def _validate_identity(spec: TrainingSpec, problems: list[str]) -> None:
             problems.append(str(exc))
 
 
+def _validate_eval(spec: TrainingSpec, problems: list[str]) -> None:
+    if spec.group_key is not None and not spec.group_key.strip():
+        problems.append("group_key must be a non-empty field name")
+    if not spec.eval_dataset:
+        return
+    try:
+        security.validate_dataset_path(spec.eval_dataset)
+        train_path = security.validate_dataset_path(spec.dataset)
+    except (FileNotFoundError, ValueError) as exc:
+        problems.append(str(exc))
+        return
+    try:
+        train_samples, _ = load_jsonl(train_path)
+        eval_samples, _ = load_jsonl(spec.eval_dataset)
+    except (OSError, ValueError) as exc:
+        problems.append(str(exc))
+        return
+    overlap = find_group_overlap(train_samples, eval_samples, group_key=spec.group_key or None)
+    if overlap:
+        problems.append(
+            f"train/eval group overlap: {len(overlap)} group(s) appear in both datasets "
+            "(data leakage); re-split with `vsptrainagents dataset split`"
+        )
+
+
 def validate_spec(spec: TrainingSpec) -> list[str]:
     """Return every problem with the spec. An empty list means it is runnable."""
     problems: list[str] = []
@@ -177,6 +206,7 @@ def validate_spec(spec: TrainingSpec) -> list[str]:
 
     _validate_identity(spec, problems)
     _validate_ranges(spec, problems)
+    _validate_eval(spec, problems)
 
     if spec.backend == "jarvis":
         try:
@@ -208,6 +238,11 @@ def plan_training(spec: TrainingSpec, requested_gpu: str | None = None) -> Train
         reasons.append(f"GGUF quantization {spec.quantize} adds ~{QUANTIZE_MINUTES:.0f} min")
     if spec.push_to_hf:
         reasons.append(f"publish to Hugging Face repo {spec.push_to_hf}")
+    if spec.eval_dataset:
+        gate = "refuses to publish unless tuned eval loss beats the baseline" if (
+            spec.require_improvement
+        ) else "records eval loss without gating the publish"
+        reasons.append(f"held-out eval on {spec.eval_dataset}; gate {gate}")
     minutes = estimate_minutes(spec)
     cost = round(minutes / 60 * GPU_PRICES_INR_PER_HOUR.get(gpu, 84.24), 2)
     return TrainingPlan(gpu=gpu, minutes=minutes, cost_inr=cost, reasons=reasons)

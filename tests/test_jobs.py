@@ -149,6 +149,16 @@ def test_a_paused_instance_must_be_resumed_explicitly() -> None:
         job.run()
 
 
+def test_an_eval_dataset_is_uploaded_with_the_training_data() -> None:
+    transport = FakeTransport()
+    job = RemoteTrainingJob(
+        transport, spec(eval_dataset="/tmp/eval.jsonl", group_key="patient_id"), interval=1
+    )
+
+    assert job.run()["status"] == "succeeded"
+    assert any(call.endswith("/eval.jsonl") for call in transport.calls)
+
+
 def test_artifacts_can_be_downloaded(tmp_path) -> None:
     transport = FakeTransport()
     job = RemoteTrainingJob(transport, spec(), interval=1)

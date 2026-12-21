@@ -9,11 +9,14 @@ transport is vendored, frozen by sha256, and the CLI is self-contained.
 It covers the full persona-model workflow:
 
 1. **Prepare data** — normalize chat exports into ChatML JSONL, mask PII,
-   deduplicate and sanitize.
-2. **Plan before spending** — validate the spec and print a GPU/INR estimate
-   before provisioning anything.
+   deduplicate and sanitize; audit groups/labels and make a leakage-safe,
+   group-disjoint train/test split (`dataset audit` / `dataset split`).
+2. **Plan before spending** — validate the spec (including train/eval group
+   overlap) and print a GPU/INR estimate before provisioning anything.
 3. **Fine-tune** — LoRA SFT with assistant-only loss masking, locally or on a
-   JarvisLabs GPU.
+   JarvisLabs GPU. With `--eval-dataset`, the tuned model must beat the
+   untuned baseline's held-out loss or the merge/publish is refused
+   (`metrics.json` keeps the receipt).
 4. **Merge & quantize** — merge the adapter into the base weights and produce a
    GGUF file with llama.cpp.
 5. **Publish** — upload the merged model and GGUF to the Hugging Face Hub with a
@@ -65,6 +68,16 @@ vsptrainagents dataset clean \
 
 `dataset clean` drops repeated answers, code dumps, oversized URLs and short
 filler turns; `--mask-pii` redacts phone numbers and emails.
+
+`dataset audit` profiles leakage groups, duplicates and label balance (and
+recommends macro-F1 over accuracy when labels are imbalanced); `dataset split`
+writes a group-disjoint, label-stratified train/test pair so the same prompt
+(or `--group-key patient_id`) can never land on both sides:
+
+```bash
+vsptrainagents dataset split -i ./train_persona_clean.jsonl \
+  --train-out ./train.jsonl --test-out ./eval.jsonl --group-key patient_id
+```
 
 ### 2. Plan, then train on a JarvisLabs GPU
 

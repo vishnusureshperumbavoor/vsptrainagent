@@ -93,6 +93,40 @@ def test_plan_has_a_cost_and_reasons(tmp_path) -> None:
     assert "INR" in plan.render()
 
 
+def _chat_file(tmp_path, name: str, prompt: str) -> str:
+    path = tmp_path / name
+    path.write_text(
+        json.dumps({"messages": [{"role": "user", "content": prompt}, {"role": "assistant", "content": "hello"}]})
+        + "\n",
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+def test_an_eval_dataset_with_group_overlap_is_rejected(tmp_path) -> None:
+    train = _chat_file(tmp_path, "train.jsonl", "same prompt")
+    leaked = _chat_file(tmp_path, "eval.jsonl", "same prompt")
+    held_out = _chat_file(tmp_path, "heldout.jsonl", "a different prompt")
+
+    leaky = TrainingSpec(name="run", dataset=train, eval_dataset=leaked)
+    clean = TrainingSpec(name="run", dataset=train, eval_dataset=held_out)
+
+    assert any("overlap" in problem for problem in validate_spec(leaky))
+    assert validate_spec(clean) == []
+
+
+def test_a_missing_eval_dataset_is_rejected(tmp_path) -> None:
+    spec = TrainingSpec(name="run", dataset=dataset(tmp_path), eval_dataset=str(tmp_path / "nope.jsonl"))
+
+    assert any("not found" in problem for problem in validate_spec(spec))
+
+
+def test_a_blank_group_key_is_rejected(tmp_path) -> None:
+    spec = TrainingSpec(name="run", dataset=dataset(tmp_path), group_key="   ")
+
+    assert any("group_key" in problem for problem in validate_spec(spec))
+
+
 def test_estimate_grows_with_epochs(tmp_path) -> None:
     short = TrainingSpec(name="run", dataset=dataset(tmp_path), epochs=1)
     long = TrainingSpec(name="run", dataset=dataset(tmp_path), epochs=10)

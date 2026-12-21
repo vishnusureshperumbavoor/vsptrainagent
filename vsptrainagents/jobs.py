@@ -54,6 +54,10 @@ class JobLayout:
         return f"{self.remote_dir}/dataset.jsonl"
 
     @property
+    def eval_dataset(self) -> str:
+        return f"{self.remote_dir}/eval.jsonl"
+
+    @property
     def log(self) -> str:
         return f"{self.remote_dir}/train.log"
 
@@ -112,6 +116,12 @@ def build_remote_command(
         "--quantize",
         spec.quantize or "",
     ]
+    if spec.eval_dataset:
+        arguments += ["--eval-dataset", layout.eval_dataset]
+        if spec.group_key:
+            arguments += ["--group-key", spec.group_key]
+        if not spec.require_improvement:
+            arguments.append("--allow-eval-regression")
     if spec.push_to_hf:
         arguments += ["--push-to-hf", spec.push_to_hf]
         if not spec.private:
@@ -177,6 +187,10 @@ class RemoteTrainingJob:
         self.transport.ensure_dir(self.job.code_dir)
         if not self.transport.upload(self.spec.dataset, self.job.dataset):
             raise TransportError(f"failed to upload dataset to {self.job.dataset}")
+        if self.spec.eval_dataset and not self.transport.upload(
+            self.spec.eval_dataset, self.job.eval_dataset
+        ):
+            raise TransportError(f"failed to upload eval dataset to {self.job.eval_dataset}")
 
         package = self._stage_package()
         try:
