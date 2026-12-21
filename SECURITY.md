@@ -24,6 +24,11 @@ commands.
 * Remote commands are composed from validated values and every fragment is
   quoted with `shlex.quote`.
 * Model ids, repo ids, GPU ids and quantization profiles are allow-listed.
+* When Jupyter credentials are saved (`gpu adopt --jupyter-url ...` with the
+  password in `JARVIS_JUPYTER_PASSWORD`), exec/upload/download prefer the
+  Jupyter HTTPS transport (port 443) over SSH — this keeps the tools working
+  from networks that block outbound port 22. The credentials live in
+  `~/.vsptrainagents/jarvislabs_instances.json`; treat that file like a token.
 
 ## Cost and resource safety
 

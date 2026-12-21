@@ -7,6 +7,7 @@ with a fake client.
 
 from __future__ import annotations
 
+import base64
 import posixpath
 import shlex
 import tempfile
@@ -59,14 +60,85 @@ class JarvisTransport:
     def list_instances(self) -> list[dict[str, Any]]:
         return list(self.client.list_instances())
 
+    def _saved_records(self) -> dict[str, Any]:
+        loader = getattr(self.client, "_load_saved_instances", None)
+        if loader is None:
+            return {}
+        try:
+            data = loader()
+        except Exception:  # noqa: BLE001 - credentials are best-effort
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _jupyter_record(self, instance_id: str | None = None) -> dict[str, Any] | None:
+        """Return a saved record with Jupyter credentials, if one exists."""
+        saved = self._saved_records()
+        candidates: list[Any] = []
+        if instance_id:
+            candidates.append(saved.get(str(instance_id)))
+        active_id = saved.get("active_id")
+        if active_id:
+            candidates.append(saved.get(str(active_id)))
+        candidates.extend(saved.values())
+        for record in candidates:
+            if isinstance(record, dict) and record.get("jupyter_url") and record.get("password"):
+                return record
+        return None
+
+    def _refresh_credentials(self) -> None:
+        """Re-register the running instance so Jupyter creds survive resume.
+
+        Resume reallocates the machine_id, and the vendor's list pruning
+        then deletes the saved record under the old id — credentials
+        included. Carry the last known password over to the new record.
+        """
+        register = getattr(self.client, "register_instance", None)
+        if register is None:
+            return
+        saved_password = ""
+        for record in self._saved_records().values():
+            if isinstance(record, dict) and record.get("password"):
+                saved_password = str(record["password"])
+        try:
+            instances = self.client.list_instances()
+        except Exception:  # noqa: BLE001 - best-effort refresh
+            return
+        for inst in instances or []:
+            if not isinstance(inst, dict):
+                continue
+            if str(inst.get("status", "")).lower() != "running":
+                continue
+            if not inst.get("jupyter_url") or not inst.get("host"):
+                continue
+            try:
+                register(
+                    host=inst["host"],
+                    machine_id=inst.get("machine_id"),
+                    name=inst.get("name", "gpu-instance"),
+                    user=inst.get("user", "root"),
+                    port=int(inst.get("port", 22) or 22),
+                    gpu_type=inst.get("gpu_type", "Unknown"),
+                    status="Running",
+                    jupyter_url=inst["jupyter_url"],
+                    password=inst.get("password") or saved_password,
+                )
+            except Exception:  # noqa: BLE001 - best-effort refresh
+                pass
+            return
+
     def create(self, gpu: str, name: str = "trainer", hdd: int = 50) -> dict[str, Any]:
-        return self.client.create_instance(gpu_type=gpu, name=name, hdd=hdd, template="pytorch")
+        result = self.client.create_instance(gpu_type=gpu, name=name, hdd=hdd, template="pytorch")
+        self._refresh_credentials()
+        return result
 
     def pause(self, machine_id: str | None = None) -> bool:
         return self.client.pause(machine_id)
 
     def resume(self, machine_id: str | None = None, gpu: str | None = None) -> bool:
-        return self.client.resume(machine_id, gpu_type=gpu)
+        resumed = self.client.resume(machine_id, gpu_type=gpu)
+        if resumed:
+            self._refresh_credentials()
+        return resumed
 
     def destroy(self, machine_id: str | None = None) -> bool:
         return self.client.destroy(machine_id)
@@ -79,6 +151,17 @@ class JarvisTransport:
         stream: bool = False,
         instance_id: str | None = None,
     ) -> tuple[int, str]:
+        # Prefer Jupyter HTTPS when credentials are saved: SSH (port 22) is
+        # unreachable from some networks, and the vendor's own fallback is
+        # gated on the SDK record, which never carries a password.
+        if self._jupyter_record(instance_id) is not None:
+            try:
+                full_command = f"cd {shlex.quote(workdir)} && {command}"
+                return self.client.exec_jupyter(
+                    full_command, instance_id=instance_id, stream=stream
+                )
+            except Exception:  # noqa: BLE001 - fall through to SSH
+                pass
         return self.client.exec(
             command,
             instance_id=instance_id,
@@ -115,10 +198,107 @@ class JarvisTransport:
         raise TransportError(f"could not create {remote_path}: {last_out.strip()}")
 
     def upload(self, local_path: str | Path, remote_path: str, instance_id: str | None = None) -> bool:
+        if self._jupyter_record(instance_id) is not None:
+            try:
+                if self._upload_via_jupyter(Path(local_path), remote_path, instance_id):
+                    return True
+            except Exception:  # noqa: BLE001 - fall through to sync_up
+                pass
         return bool(self.client.sync_up(str(local_path), remote_path=remote_path, instance_id=instance_id))
 
+    def _upload_via_jupyter(
+        self, local_path: Path, remote_path: str, instance_id: str | None = None
+    ) -> bool:
+        """Upload a file (or tree) as base64 chunks over the exec channel."""
+        if local_path.is_dir():
+            ok = True
+            for path in sorted(p for p in local_path.rglob("*") if p.is_file()):
+                relative = path.relative_to(local_path).as_posix()
+                ok = self._upload_via_jupyter(
+                    path, f"{remote_path.rstrip('/')}/{relative}", instance_id
+                ) and ok
+            return ok
+        if not local_path.is_file():
+            return False
+        parent = posixpath.dirname(remote_path)
+        if parent:
+            self.ensure_dir(parent, instance_id=instance_id)
+        encoded = base64.b64encode(local_path.read_bytes()).decode()
+        chunks = [encoded[i : i + 120_000] for i in range(0, len(encoded), 120_000)] or [""]
+        script = "import base64,sys; open(sys.argv[2], sys.argv[1]+'b').write(base64.b64decode(sys.argv[3]))"
+        for index, chunk in enumerate(chunks):
+            argv = ["python3", "-c", script, "w" if index == 0 else "a", remote_path, chunk]
+            code, _out = self.run(shlex.join(argv), stream=False, instance_id=instance_id)
+            if code != 0:
+                return False
+        return True
+
     def download(self, remote_path: str, local_path: str | Path, instance_id: str | None = None) -> bool:
+        if self._jupyter_record(instance_id) is not None:
+            try:
+                if self._download_via_jupyter(remote_path, Path(local_path), instance_id):
+                    return True
+            except Exception:  # noqa: BLE001 - fall through to sync_down
+                pass
         return bool(self.client.sync_down(remote_path, str(local_path), instance_id=instance_id))
+
+    def _jupyter_session(self, record: dict[str, Any]) -> tuple[Any, str, str]:
+        import requests
+
+        base_url = str(record["jupyter_url"]).rstrip("/").replace("/lab", "")
+        session = requests.Session()
+        session.get(f"{base_url}/login", timeout=30)
+        xsrf = session.cookies.get("_xsrf", "")
+        session.post(
+            f"{base_url}/login",
+            data={"password": record["password"], "_xsrf": xsrf},
+            timeout=30,
+        )
+        return session, base_url, session.cookies.get("_xsrf", "")
+
+    def _download_via_jupyter(
+        self, remote_path: str, local_path: Path, instance_id: str | None = None
+    ) -> bool:
+        """Download a file or tree via the Jupyter contents API (HTTPS)."""
+        record = self._jupyter_record(instance_id)
+        if record is None:
+            return False
+        session, base_url, xsrf = self._jupyter_session(record)
+        headers = {"X-XSRFToken": xsrf}
+
+        _code, cwd_out = self.run("pwd", stream=False, instance_id=instance_id)
+        cwd = cwd_out.strip().splitlines()[-1] if cwd_out.strip() else ""
+        remote = remote_path.rstrip("/")
+        candidates: list[str] = []
+        if cwd and (remote == cwd or remote.startswith(cwd.rstrip("/") + "/")):
+            candidates.append(remote[len(cwd.rstrip("/")) :].lstrip("/"))
+        candidates.append(remote.lstrip("/"))
+        parts = remote.strip("/").split("/")
+        if len(parts) > 2 and parts[0] == "home":
+            candidates.append("/".join(parts[2:]))
+
+        destination = local_path / Path(remote).name if local_path.is_dir() else local_path
+
+        def fetch(relative: str, dest: Path) -> bool:
+            response = session.get(
+                f"{base_url}/api/contents/{relative}", headers=headers, timeout=300
+            )
+            if response.status_code != 200:
+                return False
+            payload = response.json()
+            if payload.get("type") == "directory":
+                dest.mkdir(parents=True, exist_ok=True)
+                ok = True
+                for entry in payload.get("content") or []:
+                    ok = fetch(entry["path"], dest / entry["name"]) and ok
+                return ok
+            content = payload.get("content") or ""
+            data = base64.b64decode(content) if payload.get("format") == "base64" else content.encode()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            return True
+
+        return any(fetch(rel, destination) for rel in dict.fromkeys(candidates) if rel)
 
     def upload_text(
         self,
@@ -157,6 +337,17 @@ class JarvisTransport:
         workdir: str,
         instance_id: str | None = None,
     ) -> tuple[int, str]:
+        spawn_jupyter = getattr(self.client, "spawn_jupyter", None)
+        if spawn_jupyter is not None and self._jupyter_record(instance_id) is not None:
+            try:
+                return spawn_jupyter(
+                    command,
+                    log_path=log_path,
+                    instance_id=instance_id,
+                    workdir=workdir,
+                )
+            except Exception:  # noqa: BLE001 - fall through to SSH spawn
+                pass
         return self.client.spawn(
             command,
             log_path=log_path,

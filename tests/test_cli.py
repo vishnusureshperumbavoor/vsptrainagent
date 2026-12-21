@@ -155,6 +155,23 @@ def test_auto_gpu_is_resolved_before_remote_provisioning(tmp_path, monkeypatch) 
     assert captured["gpu"] in {"A30", "L4", "A100", "RTX6000", "H100"}
 
 
+def test_adopt_parser_accepts_jupyter_credentials() -> None:
+    args = build_parser().parse_args(
+        [
+            "gpu",
+            "adopt",
+            "203.0.113.10",
+            "--jupyter-url",
+            "https://jupyter.example/lab",
+            "--password",
+            "pw",
+        ]
+    )
+
+    assert args.jupyter_url == "https://jupyter.example/lab"
+    assert args.password == "pw"
+
+
 def test_gpu_parser_accepts_lifecycle_commands() -> None:
     args = build_parser().parse_args(["gpu", "pause", "42"])
 

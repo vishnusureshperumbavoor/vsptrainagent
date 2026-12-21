@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 
 from vsptrainagents import security
 from vsptrainagents.commands.common import error, info, print_rows, success
@@ -78,6 +79,8 @@ def cmd_adopt(args: argparse.Namespace) -> int:
         name=args.name,
         gpu_type=gpu,
         port=args.port,
+        jupyter_url=args.jupyter_url,
+        password=args.password or os.getenv("JARVIS_JUPYTER_PASSWORD", ""),
         set_active=True,
     )
     success(f"Adopted '{instance['machine_id']}' ({args.host}) as the active GPU.")
@@ -159,6 +162,14 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     adopt.add_argument("--name", default="adopted-gpu")
     adopt.add_argument("--gpu", default="A30")
     adopt.add_argument("-p", "--port", type=int, default=22)
+    adopt.add_argument(
+        "--jupyter-url",
+        help="Jupyter URL from the dashboard; enables the HTTPS transport",
+    )
+    adopt.add_argument(
+        "--password",
+        help="Jupyter password (prefer the JARVIS_JUPYTER_PASSWORD env var)",
+    )
     adopt.set_defaults(func=cmd_adopt)
 
     pause = gpu.add_parser("pause", help="Pause an instance to stop billing")
