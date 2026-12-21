@@ -265,15 +265,7 @@ class JarvisTransport:
     def _upload_via_exec(
         self, local_path: Path, remote_path: str, instance_id: str | None = None
     ) -> bool:
-        """Upload a file (or tree) as base64 chunks over the exec channel."""
-        if local_path.is_dir():
-            ok = True
-            for path in sorted(p for p in local_path.rglob("*") if p.is_file()):
-                relative = path.relative_to(local_path).as_posix()
-                ok = self._upload_via_jupyter(
-                    path, f"{remote_path.rstrip('/')}/{relative}", instance_id
-                ) and ok
-            return ok
+        """Upload one file as base64 chunks over the exec channel."""
         if not local_path.is_file():
             return False
         parent = posixpath.dirname(remote_path)
