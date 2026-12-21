@@ -86,12 +86,33 @@ class JarvisTransport:
             stream=stream,
         )
 
-    def ensure_dir(self, remote_path: str, instance_id: str | None = None) -> None:
-        code, out = self.run(
-            f"mkdir -p {shlex.quote(remote_path)}", stream=False, instance_id=instance_id
-        )
-        if code != 0:
-            raise TransportError(f"could not create {remote_path}: {out.strip()}")
+    def ensure_dir(
+        self,
+        remote_path: str,
+        instance_id: str | None = None,
+        *,
+        attempts: int = 12,
+        delay: float = 10.0,
+    ) -> None:
+        """Create a remote directory, waiting out instance boot if needed.
+
+        A freshly created/resumed instance accepts no SSH for the first
+        minute or two, so transient connection failures are retried with a
+        delay; other failures (bad path, auth) fail immediately.
+        """
+        command = f"mkdir -p {shlex.quote(remote_path)}"
+        transient = ("ssh", "connect", "timed out", "timeout", "refused", "unreachable")
+        last_out = ""
+        for attempt in range(attempts):
+            code, out = self.run(command, stream=False, instance_id=instance_id)
+            if code == 0:
+                return
+            last_out = out
+            if not any(word in out.lower() for word in transient):
+                break
+            if attempt + 1 < attempts:
+                time.sleep(delay)
+        raise TransportError(f"could not create {remote_path}: {last_out.strip()}")
 
     def upload(self, local_path: str | Path, remote_path: str, instance_id: str | None = None) -> bool:
         return bool(self.client.sync_up(str(local_path), remote_path=remote_path, instance_id=instance_id))

@@ -81,6 +81,33 @@ def test_ensure_dir_quotes_the_path() -> None:
     assert client.commands[-1] == "mkdir -p '/home/vsp train'"
 
 
+def test_ensure_dir_retries_while_the_instance_boots() -> None:
+    client = FakeClient()
+    attempts = {"count": 0}
+
+    def flaky_exec(command, instance_id=None, workdir="/home", stream=True):
+        attempts["count"] += 1
+        if attempts["count"] <= 2:
+            return 255, "ssh: connect to host 1.2.3.4 port 22: Connection timed out"
+        return 0, ""
+
+    client.exec = flaky_exec
+    transport = JarvisTransport(client=client)
+
+    transport.ensure_dir("/home/vsp_train/run", attempts=5, delay=0)
+
+    assert attempts["count"] == 3
+
+
+def test_ensure_dir_gives_up_after_transient_failures() -> None:
+    client = FakeClient()
+    client.exec = lambda *_a, **_k: (255, "ssh: connect timed out")
+    transport = JarvisTransport(client=client)
+
+    with pytest.raises(TransportError, match="could not create"):
+        transport.ensure_dir("/home/vsp_train/run", attempts=3, delay=0)
+
+
 def test_upload_text_uses_a_private_temporary_file_and_removes_it() -> None:
     client = FakeClient()
     transport = JarvisTransport(client=client)
