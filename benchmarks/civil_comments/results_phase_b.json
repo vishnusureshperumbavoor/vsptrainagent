@@ -1,0 +1,21 @@
+{
+  "dataset": "google/civil_comments (toxicity>=0.5, natural prevalence sample)",
+  "base_model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "untuned_base": {
+    "model": "untuned_base",
+    "accuracy": 0.6356,
+    "macro_f1": 0.4822,
+    "toxic_f1": 0.2003,
+    "safe_f1": 0.7641,
+    "invalid_rate": 0.0
+  },
+  "tuned_lora": {
+    "model": "tuned_lora",
+    "accuracy": 0.9481,
+    "macro_f1": 0.7797,
+    "toxic_f1": 0.5871,
+    "safe_f1": 0.9723,
+    "invalid_rate": 0.0
+  },
+  "macro_f1_gain_points": 29.75
+}

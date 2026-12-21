@@ -1,0 +1,35 @@
+{
+  "dataset": "google/civil_comments",
+  "phase": "A (CPU classical baseline; not the LLM replication)",
+  "full_train_rows": 1804874,
+  "toxic_prevalence_full": 0.079969,
+  "sample": {
+    "toxic": 596,
+    "safe": 7404,
+    "sampling": "natural prevalence, seed=42"
+  },
+  "seed": 42,
+  "audit": {
+    "groups": 7995,
+    "multi_sample_groups": 4,
+    "duplicate_exact": 4,
+    "majority_label_share": 0.9255,
+    "imbalance_ratio": 12.4228,
+    "recommended_metric": "macro_f1"
+  },
+  "split": {
+    "train": 6400,
+    "test": 1600,
+    "group_overlap": 0
+  },
+  "majority_baseline": {
+    "accuracy": 0.9256,
+    "macro_f1": 0.4807
+  },
+  "tfidf_logreg_balanced": {
+    "accuracy": 0.9231,
+    "macro_f1": 0.6824,
+    "toxic_f1": 0.4058,
+    "safe_f1": 0.9589
+  }
+}
