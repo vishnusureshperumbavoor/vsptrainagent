@@ -78,6 +78,13 @@ def test_dataset_validation_rejects_empty_and_wrong_suffix(tmp_path) -> None:
         security.validate_dataset_path(tmp_path / "missing.jsonl")
 
 
+def test_dataset_validation_accepts_csv_and_json(tmp_path) -> None:
+    for name in ("data.csv", "data.tsv", "data.json", "data.ndjson"):
+        path = tmp_path / name
+        path.write_text("x", encoding="utf-8")
+        assert security.validate_dataset_path(path).is_file()
+
+
 def test_private_file_is_written_with_mode_600(tmp_path) -> None:
     target = security.write_private_file(tmp_path / "token", "hf_secret")
 

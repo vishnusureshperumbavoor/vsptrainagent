@@ -71,6 +71,7 @@ ALLOWED_GPUS = frozenset(
 )
 
 MAX_DATASET_BYTES = 20 * 1024**3  # 20 GiB; larger sets belong on the Hub
+DATASET_SUFFIXES = frozenset({".jsonl", ".ndjson", ".json", ".csv", ".tsv"})
 
 
 def redact_secrets(text: str) -> str:
@@ -134,8 +135,8 @@ def validate_dataset_path(path: str | Path) -> Path:
     candidate = Path(path).expanduser()
     if not candidate.is_file():
         raise FileNotFoundError(f"dataset not found: {candidate}")
-    if candidate.suffix.lower() != ".jsonl":
-        raise ValueError(f"dataset must be a .jsonl file: {candidate}")
+    if candidate.suffix.lower() not in DATASET_SUFFIXES:
+        raise ValueError(f"dataset must be .jsonl, .json, .csv or .tsv: {candidate}")
     size = candidate.stat().st_size
     if size == 0:
         raise ValueError(f"dataset is empty: {candidate}")

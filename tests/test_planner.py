@@ -127,6 +127,31 @@ def test_a_blank_group_key_is_rejected(tmp_path) -> None:
     assert any("group_key" in problem for problem in validate_spec(spec))
 
 
+def test_csv_and_json_datasets_are_valid_specs(tmp_path) -> None:
+    csv_path = tmp_path / "train.csv"
+    csv_path.write_text("text,label\nhello,safe\n", encoding="utf-8")
+    json_path = tmp_path / "train.json"
+    json_path.write_text(json.dumps([{"text": "hello", "label": "safe"}]), encoding="utf-8")
+
+    assert validate_spec(TrainingSpec(name="run", dataset=str(csv_path))) == []
+    assert validate_spec(TrainingSpec(name="run", dataset=str(json_path))) == []
+
+
+def test_csv_train_eval_overlap_is_rejected(tmp_path) -> None:
+    def csv_file(name: str, text: str) -> str:
+        path = tmp_path / name
+        path.write_text(f"text,label\n{text},safe\n", encoding="utf-8")
+        return str(path)
+
+    spec = TrainingSpec(
+        name="run",
+        dataset=csv_file("train.csv", "same comment"),
+        eval_dataset=csv_file("eval.csv", "same comment"),
+    )
+
+    assert any("overlap" in problem for problem in validate_spec(spec))
+
+
 def test_estimate_grows_with_epochs(tmp_path) -> None:
     short = TrainingSpec(name="run", dataset=dataset(tmp_path), epochs=1)
     long = TrainingSpec(name="run", dataset=dataset(tmp_path), epochs=10)

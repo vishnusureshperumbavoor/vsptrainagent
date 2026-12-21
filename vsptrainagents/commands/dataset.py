@@ -6,7 +6,7 @@ import argparse
 import json
 
 from vsptrainagents.commands.common import error, info, success
-from vsptrainagents.datasets import audit_jsonl, clean_jsonl, split_jsonl
+from vsptrainagents.datasets import audit_jsonl, clean_jsonl, convert_file, split_jsonl
 
 
 def cmd_clean(args: argparse.Namespace) -> int:
@@ -75,6 +75,25 @@ def cmd_split(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_convert(args: argparse.Namespace) -> int:
+    info(f"Converting dataset '{args.input}' to ChatML...")
+    try:
+        report = convert_file(
+            args.input,
+            args.output,
+            format=args.format,
+            text_col=args.text_col,
+            label_col=args.label_col,
+            instruction_col=args.instruction_col,
+        )
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        error(str(exc))
+        return 1
+    print(json.dumps(report, indent=2, sort_keys=True))
+    success(f"Wrote {report['output_samples']} ChatML samples -> {report['output_path']}")
+    return 0
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser("dataset", help="Prepare and sanitize training data")
     dataset = parser.add_subparsers(dest="dataset_command")
@@ -94,6 +113,17 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     clean.add_argument("--shuffle", action="store_true")
     clean.add_argument("--seed", type=int, default=42)
     clean.set_defaults(func=cmd_clean)
+
+    convert = dataset.add_parser(
+        "convert", help="Convert JSON/CSV/TSV rows (or flat JSONL) to ChatML JSONL"
+    )
+    convert.add_argument("-i", "--input", required=True)
+    convert.add_argument("-o", "--output", required=True)
+    convert.add_argument("--format", choices=["jsonl", "json", "csv", "tsv"])
+    convert.add_argument("--text-col", help="Column holding the input text")
+    convert.add_argument("--label-col", help="Column holding the label/target")
+    convert.add_argument("--instruction-col", help="Column holding the instruction")
+    convert.set_defaults(func=cmd_convert)
 
     audit = dataset.add_parser("audit", help="Profile groups, duplicates and label balance")
     audit.add_argument("-i", "--input", required=True)

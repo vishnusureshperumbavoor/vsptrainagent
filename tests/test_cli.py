@@ -111,6 +111,19 @@ def test_dataset_split_and_audit_commands(tmp_path, capsys) -> None:
     assert (tmp_path / "test.jsonl").exists()
 
 
+def test_dataset_convert_command(tmp_path, capsys) -> None:
+    source = tmp_path / "data.csv"
+    source.write_text("text,label\nhello there,safe\nbad words,toxic\n", encoding="utf-8")
+    output = tmp_path / "out.jsonl"
+
+    code = main(["dataset", "convert", "-i", str(source), "-o", str(output)])
+
+    result = capsys.readouterr().out
+    assert code == 0
+    assert '"mode": "classification"' in result
+    assert output.exists()
+
+
 def test_train_plan_reports_the_eval_gate(tmp_path, capsys) -> None:
     held_out = tmp_path / "eval.jsonl"
     held_out.write_text(

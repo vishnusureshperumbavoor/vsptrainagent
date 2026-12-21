@@ -7,7 +7,7 @@ import json
 import pytest
 
 from vsptrainagents.jobs import JobLayout, _parse_exit, build_remote_command
-from vsptrainagents.trainers.persona import build_arg_parser, build_sequences
+from vsptrainagents.trainers.persona import _materialize_chatml, build_arg_parser, build_sequences
 from vsptrainagents.trainers.planner import TrainingSpec
 
 
@@ -35,6 +35,33 @@ def test_sequences_are_truncated_to_the_limit() -> None:
 
     assert len(encoded["input_ids"]) == 20
     assert len(encoded["labels"]) == 20
+
+
+def test_materialize_chatml_converts_csv_and_passes_chatml_through(tmp_path) -> None:
+    from vsptrainagents.datasets import load_chatml_rows
+
+    csv_path = tmp_path / "data.csv"
+    csv_path.write_text("text,label\nhello there,safe\n", encoding="utf-8")
+    materialized, temp_path = _materialize_chatml(str(csv_path))
+    try:
+        assert temp_path is not None and materialized != str(csv_path)
+        rows = load_chatml_rows(materialized)
+        assert rows[0]["messages"][1]["content"] == "safe"
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+    chatml_path = tmp_path / "chat.jsonl"
+    chatml_path.write_text(
+        json.dumps(
+            {"messages": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]}
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    passthrough, passthrough_temp = _materialize_chatml(str(chatml_path))
+    assert passthrough == str(chatml_path)
+    assert passthrough_temp is None
 
 
 def test_tokenizer_config_is_sanitized(tmp_path) -> None:
@@ -138,10 +165,11 @@ def test_remote_command_includes_the_eval_gate_flags() -> None:
 
 def _gate(tmp_path, tuned: float, *, require: bool):
     """Run the gate against a stubbed loss (no torch on the thin host)."""
+    import vsptrainagents.trainers.eval_gate as gate_module
     import vsptrainagents.trainers.persona as persona
 
-    original = persona._evaluate_loss
-    persona._evaluate_loss = lambda _model, _tokenized, _collator: tuned
+    original = gate_module._evaluate_loss
+    gate_module._evaluate_loss = lambda _model, _tokenized, _collator: tuned
     try:
         return persona._record_eval_gate(
             object(),
@@ -152,7 +180,7 @@ def _gate(tmp_path, tuned: float, *, require: bool):
             require_improvement=require,
         )
     finally:
-        persona._evaluate_loss = original
+        gate_module._evaluate_loss = original
 
 
 def test_eval_gate_writes_a_receipt_when_tuning_helps(tmp_path) -> None:

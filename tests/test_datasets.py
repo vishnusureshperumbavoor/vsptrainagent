@@ -9,6 +9,7 @@ from vsptrainagents.datasets import (
     audit_samples,
     clean_jsonl,
     clean_samples,
+    convert_file,
     find_group_overlap,
     mask_pii,
     split_jsonl,
@@ -139,6 +140,51 @@ def test_audit_jsonl_counts_parse_errors(tmp_path) -> None:
 
     assert report["samples"] == 1
     assert report["parse_errors"] == 1
+
+
+def test_convert_csv_classification_rows(tmp_path) -> None:
+    source = tmp_path / "data.csv"
+    source.write_text("text,label\nGreat movie,safe\nAwful hateful comment,toxic\n", encoding="utf-8")
+    output = tmp_path / "out.jsonl"
+
+    report = convert_file(source, output)
+
+    rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
+    assert report["input_format"] == "csv"
+    assert report["mode"] == "classification"
+    assert report["labels"] == ["safe", "toxic"]
+    assert rows[1]["messages"][0]["content"].startswith("Classify the following text")
+    assert rows[1]["messages"][1]["content"] == "toxic"
+    assert rows[1]["label"] == "toxic"
+
+
+def test_convert_json_array_and_flat_jsonl(tmp_path) -> None:
+    array = tmp_path / "data.json"
+    array.write_text(json.dumps([{"text": "hello there", "label": "safe"}]), encoding="utf-8")
+    flat = tmp_path / "flat.jsonl"
+    flat.write_text('{"text": "bad words", "label": "toxic"}\n', encoding="utf-8")
+
+    from vsptrainagents.datasets import load_chatml_rows
+
+    assert load_chatml_rows(array)[0]["messages"][1]["content"] == "safe"
+    assert load_chatml_rows(flat)[0]["label"] == "toxic"
+
+
+def test_convert_passes_chatml_through_and_requires_columns(tmp_path) -> None:
+    chatml = tmp_path / "chat.jsonl"
+    chatml.write_text(json.dumps(_chat("hi", "hello there")) + "\n", encoding="utf-8")
+    out = tmp_path / "out.jsonl"
+    convert_file(chatml, out)
+    assert json.loads(out.read_text(encoding="utf-8")) == _chat("hi", "hello there")
+
+    bare = tmp_path / "bare.csv"
+    bare.write_text("foo,bar\n1,2\n", encoding="utf-8")
+    try:
+        convert_file(bare, tmp_path / "x.jsonl")
+    except ValueError as exc:
+        assert "no text column" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("expected ValueError")
 
 
 def test_clean_jsonl_rejects_a_missing_file(tmp_path) -> None:

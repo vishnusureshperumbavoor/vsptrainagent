@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from vsptrainagents import security
-from vsptrainagents.datasets.audit import find_group_overlap, load_jsonl
+from vsptrainagents.datasets.audit import find_group_overlap
+from vsptrainagents.datasets.convert import load_chatml_rows
 
 GPU_VRAM_GB = {
     "L4": 24,
@@ -183,8 +184,8 @@ def _validate_eval(spec: TrainingSpec, problems: list[str]) -> None:
         problems.append(str(exc))
         return
     try:
-        train_samples, _ = load_jsonl(train_path)
-        eval_samples, _ = load_jsonl(spec.eval_dataset)
+        train_samples = load_chatml_rows(train_path)
+        eval_samples = load_chatml_rows(spec.eval_dataset)
     except (OSError, ValueError) as exc:
         problems.append(str(exc))
         return

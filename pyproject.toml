@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vsptrainagents"
-version = "1.0.4"
+version = "1.1.0"
 description = "Independent fine-tuning, GGUF quantization and Hugging Face publishing harness."
 readme = "README.md"
 authors = [{ name = "Vishnu Suresh Perumbavoor" }]
