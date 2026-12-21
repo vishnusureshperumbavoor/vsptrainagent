@@ -10,8 +10,50 @@ from __future__ import annotations
 import base64
 import posixpath
 import shlex
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
+
+
+def iter_base64_json_content(chunks: Iterable[bytes]) -> Iterator[bytes]:
+    """Yield decoded bytes from a streamed contents-API JSON response.
+
+    Large binary files arrive as one huge ``"content": "<base64>"`` string;
+    loading the whole JSON document would need ~1.3x the file size in RAM
+    before decoding. This scans the stream for the content value and
+    decodes base64 blocks as they arrive.
+    """
+    started = False
+    tail = ""
+    buffer = ""
+    for chunk in chunks:
+        text = chunk.decode("utf-8", errors="ignore")
+        if not started:
+            haystack = tail + text
+            marker = haystack.find('"content"')
+            if marker == -1:
+                tail = haystack[-32:]
+                continue
+            colon = haystack.find(":", marker)
+            start = haystack.find('"', colon + 1) if colon != -1 else -1
+            if start == -1:
+                tail = haystack[marker:]
+                continue
+            text = haystack[start + 1 :]
+            started = True
+            tail = ""
+        end = text.find('"')
+        final = end != -1
+        if final:
+            text = text[:end]
+        buffer += "".join(char for char in text if char.isalnum() or char in "+/=")
+        while len(buffer) >= 8192:
+            yield base64.b64decode(buffer[:8192])
+            buffer = buffer[8192:]
+        if final:
+            break
+    if buffer:
+        yield base64.b64decode(buffer + "=" * (-len(buffer) % 4))
 
 
 class JupyterTransfer:
@@ -131,10 +173,19 @@ class JupyterTransfer:
 
         destination = local_path / Path(remote).name if local_path.is_dir() else local_path
 
-        def fetch(relative: str, dest: Path) -> bool:
-            response = session.get(
-                f"{base_url}/api/contents/{relative}", headers=headers, timeout=300
-            )
+        def fetch(relative: str, dest: Path, size: int | None = None) -> bool:
+            url = f"{base_url}/api/contents/{relative}"
+            if size is not None and size > 8_000_000:
+                # Stream-decode instead of loading the whole JSON document.
+                streamed = session.get(url, headers=headers, timeout=900, stream=True)
+                if streamed.status_code != 200:
+                    return False
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with open(dest, "wb") as handle:
+                    for piece in iter_base64_json_content(streamed.iter_content(65_536)):
+                        handle.write(piece)
+                return dest.exists()
+            response = session.get(url, headers=headers, timeout=300)
             if response.status_code != 200:
                 return False
             payload = response.json()
@@ -142,7 +193,7 @@ class JupyterTransfer:
                 dest.mkdir(parents=True, exist_ok=True)
                 ok = True
                 for entry in payload.get("content") or []:
-                    ok = fetch(entry["path"], dest / entry["name"]) and ok
+                    ok = fetch(entry["path"], dest / entry["name"], entry.get("size")) and ok
                 return ok
             content = payload.get("content") or ""
             data = base64.b64decode(content) if payload.get("format") == "base64" else content.encode()

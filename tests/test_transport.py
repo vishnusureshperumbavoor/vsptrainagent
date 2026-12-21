@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 
@@ -286,6 +287,21 @@ def test_upload_dir_via_jupyter_keeps_the_directory_basename(tmp_path, monkeypat
     assert client.uploads == []
     assert any(url.endswith("/api/contents/vsp_train/run/code/vsptrainagents/cli.py") for url in session.puts)
     assert any("persona.py" in url for url in session.puts)
+
+
+def test_iter_base64_json_content_handles_split_chunks() -> None:
+    import base64 as _b64
+
+    from vsptrainagents.transport.jupyter import iter_base64_json_content
+
+    expected = b"hello world" * 1000
+    payload = json.dumps(
+        {"name": "model.safetensors", "format": "base64",
+         "content": _b64.b64encode(expected).decode(), "type": "file"}
+    ).encode()
+    chunks = [payload[i : i + 97] for i in range(0, len(payload), 97)]
+
+    assert b"".join(iter_base64_json_content(chunks)) == expected
 
 
 def test_download_forwards_to_the_client(tmp_path) -> None:
