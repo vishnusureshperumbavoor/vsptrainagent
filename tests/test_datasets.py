@@ -187,6 +187,15 @@ def test_convert_passes_chatml_through_and_requires_columns(tmp_path) -> None:
         raise AssertionError("expected ValueError")
 
 
+def test_clean_preserves_label_and_group_fields() -> None:
+    sample = _chat("hi", "hello there", label="safe", group="patient-1")
+
+    cleaned, _report = clean_samples([sample])
+
+    assert cleaned[0]["label"] == "safe"
+    assert cleaned[0]["group"] == "patient-1"
+
+
 def test_clean_jsonl_rejects_a_missing_file(tmp_path) -> None:
     try:
         clean_jsonl(tmp_path / "missing.jsonl")

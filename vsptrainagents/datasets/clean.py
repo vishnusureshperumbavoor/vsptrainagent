@@ -183,7 +183,11 @@ def clean_samples(
             answer_counts[answer_key] = count + 1
 
         seen_exact.add(exact_key)
-        cleaned.append({"messages": messages})
+        # Preserve top-level fields (label/group from conversion) alongside messages.
+        extras = (
+            {k: v for k, v in sample.items() if k != "messages"} if isinstance(sample, dict) else {}
+        )
+        cleaned.append({"messages": messages, **extras})
         turns_after += len(messages)
 
     report["output_samples"] = len(cleaned)

@@ -5,7 +5,7 @@ laptop, a CI runner and a JarvisLabs GPU box all execute the same modules; only
 the functions that train import ``torch`` / ``transformers``.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __author__ = "Vishnu Suresh Perumbavoor"
 
 __all__ = [
