@@ -36,6 +36,7 @@ class JarvisTransport:
     def __init__(self, client: Any | None = None, factory: Callable[[], Any] | None = None) -> None:
         self._factory = factory or _client_factory
         self._client = client
+        self._cwd_cache: dict[str, str] = {}
 
     @property
     def client(self) -> Any:
@@ -156,17 +157,20 @@ class JarvisTransport:
         # unreachable from some networks, and the vendor's own fallback is
         # gated on the SDK record, which never carries a password.
         if self._jupyter_record(instance_id) is not None:
-            try:
-                full_command = f"cd {shlex.quote(workdir)} && {command}"
-                return self.client.exec_jupyter(
-                    full_command, instance_id=instance_id, stream=stream
-                )
-            except Exception as exc:  # noqa: BLE001 - fall through to SSH, loudly
-                print(
-                    f"[vsptrainagents] Jupyter transport failed ({type(exc).__name__}); "
-                    "falling back to SSH",
-                    file=sys.stderr,
-                )
+            full_command = f"cd {shlex.quote(workdir)} && {command}"
+            for attempt in range(2):
+                try:
+                    return self.client.exec_jupyter(
+                        full_command, instance_id=instance_id, stream=stream
+                    )
+                except Exception as exc:  # noqa: BLE001 - one retry, then SSH
+                    if attempt == 0:
+                        continue
+                    print(
+                        f"[vsptrainagents] Jupyter transport failed ({type(exc).__name__}); "
+                        "falling back to SSH",
+                        file=sys.stderr,
+                    )
         return self.client.exec(
             command,
             instance_id=instance_id,
@@ -211,7 +215,54 @@ class JarvisTransport:
                 pass
         return bool(self.client.sync_up(str(local_path), remote_path=remote_path, instance_id=instance_id))
 
+    def _kernel_cwd(self, instance_id: str | None = None) -> str:
+        key = str(instance_id or "")
+        if key not in self._cwd_cache:
+            code, out = self.run("pwd", stream=False, instance_id=instance_id)
+            cwd = out.strip().splitlines()[-1] if code == 0 and out.strip() else ""
+            self._cwd_cache[key] = cwd if cwd.startswith("/") else ""
+        return self._cwd_cache[key]
+
     def _upload_via_jupyter(
+        self, local_path: Path, remote_path: str, instance_id: str | None = None
+    ) -> bool:
+        """Upload via the Jupyter contents API; fall back to exec chunks.
+
+        Contents PUTs avoid spawning a kernel per file/chunk, which is both
+        faster and far less fragile during job staging.
+        """
+        if local_path.is_dir():
+            ok = True
+            for path in sorted(p for p in local_path.rglob("*") if p.is_file()):
+                relative = path.relative_to(local_path).as_posix()
+                ok = self._upload_via_jupyter(
+                    path, f"{remote_path.rstrip('/')}/{relative}", instance_id
+                ) and ok
+            return ok
+        if not local_path.is_file():
+            return False
+        record = self._jupyter_record(instance_id)
+        cwd = self._kernel_cwd(instance_id)
+        remote = remote_path.rstrip("/")
+        if record is not None and cwd and remote.startswith(cwd.rstrip("/") + "/"):
+            relative = remote[len(cwd.rstrip("/")) :].lstrip("/")
+            try:
+                text = local_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = None
+            if text is not None:
+                session, base_url, xsrf = self._jupyter_session(record)
+                response = session.put(
+                    f"{base_url}/api/contents/{relative}",
+                    json={"content": text, "format": "text", "type": "file"},
+                    headers={"X-XSRFToken": xsrf},
+                    timeout=300,
+                )
+                if response.status_code in (200, 201):
+                    return True
+        return self._upload_via_exec(local_path, remote_path, instance_id)
+
+    def _upload_via_exec(
         self, local_path: Path, remote_path: str, instance_id: str | None = None
     ) -> bool:
         """Upload a file (or tree) as base64 chunks over the exec channel."""

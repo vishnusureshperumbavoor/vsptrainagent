@@ -26,6 +26,8 @@ class FakeClient:
 
     def exec_jupyter(self, command, instance_id=None, stream=True):
         self.jupyter_commands.append(command)
+        if "pwd" in command:
+            return 0, "/home\n"
         return 0, "via-jupyter"
 
     def spawn_jupyter(self, command, log_path="/tmp/log", instance_id=None, workdir="/home"):
@@ -203,15 +205,32 @@ def test_create_refreshes_credentials_and_carries_the_password() -> None:
     assert captured[0]["jupyter_url"] == "https://jupyter.example/lab"
 
 
-def test_upload_via_jupyter_skips_scp(tmp_path) -> None:
+def test_upload_via_jupyter_skips_scp(tmp_path, monkeypatch) -> None:
     client = FakeClient(saved=_creds_saved())
     transport = JarvisTransport(client=client)
+
+    class _Response:
+        status_code = 201
+
+    class _Session:
+        def __init__(self) -> None:
+            self.puts: list[tuple[str, dict]] = []
+
+        def put(self, url, **kwargs):
+            self.puts.append((url, kwargs))
+            return _Response()
+
+    session = _Session()
+    monkeypatch.setattr(
+        transport, "_jupyter_session", lambda record: (session, "https://jupyter.example", "xsrf")
+    )
     source = tmp_path / "data.jsonl"
     source.write_text('{"messages": []}\n', encoding="utf-8")
 
     assert transport.upload(source, "/home/vsp_train/run/dataset.jsonl")
     assert client.uploads == []
-    assert any("base64" in command for command in client.jupyter_commands)
+    assert session.puts[0][0].endswith("/api/contents/vsp_train/run/dataset.jsonl")
+    assert session.puts[0][1]["json"]["format"] == "text"
 
 
 def test_download_forwards_to_the_client(tmp_path) -> None:
