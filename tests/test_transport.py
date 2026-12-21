@@ -258,6 +258,36 @@ def test_upload_via_jupyter_skips_scp(tmp_path, monkeypatch) -> None:
     assert session.puts[0][1]["json"]["format"] == "text"
 
 
+def test_upload_dir_via_jupyter_keeps_the_directory_basename(tmp_path, monkeypatch) -> None:
+    client = FakeClient(saved=_creds_saved())
+    transport = JarvisTransport(client=client)
+
+    class _Response:
+        status_code = 201
+
+    class _Session:
+        def __init__(self) -> None:
+            self.puts: list[str] = []
+
+        def put(self, url, **kwargs):
+            self.puts.append(url)
+            return _Response()
+
+    session = _Session()
+    monkeypatch.setattr(
+        transport, "_jupyter_session", lambda record: (session, "https://jupyter.example", "xsrf")
+    )
+    package = tmp_path / "vsptrainagents"
+    (package / "trainers").mkdir(parents=True)
+    (package / "cli.py").write_text("# cli\n", encoding="utf-8")
+    (package / "trainers" / "persona.py").write_text("# persona\n", encoding="utf-8")
+
+    assert transport.upload(package, "/home/vsp_train/run/code")
+    assert client.uploads == []
+    assert any(url.endswith("/api/contents/vsp_train/run/code/vsptrainagents/cli.py") for url in session.puts)
+    assert any("persona.py" in url for url in session.puts)
+
+
 def test_download_forwards_to_the_client(tmp_path) -> None:
     client = FakeClient()
     transport = JarvisTransport(client=client)

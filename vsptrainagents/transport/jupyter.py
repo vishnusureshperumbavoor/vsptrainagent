@@ -45,12 +45,12 @@ class JupyterTransfer:
         faster and far less fragile during job staging.
         """
         if local_path.is_dir():
+            # Mirror `scp -r`: the directory itself lands inside remote_path.
+            base = f"{remote_path.rstrip('/')}/{local_path.name}"
             ok = True
             for path in sorted(p for p in local_path.rglob("*") if p.is_file()):
                 relative = path.relative_to(local_path).as_posix()
-                ok = self._upload_via_jupyter(
-                    path, f"{remote_path.rstrip('/')}/{relative}", instance_id
-                ) and ok
+                ok = self._upload_via_jupyter(path, f"{base}/{relative}", instance_id) and ok
             return ok
         if not local_path.is_file():
             return False
