@@ -159,6 +159,14 @@ def test_an_eval_dataset_is_uploaded_with_the_training_data() -> None:
     assert any(call.endswith("/eval.jsonl") for call in transport.calls)
 
 
+def test_auto_gpu_is_resolved_before_provisioning() -> None:
+    transport = FakeTransport(active=False)
+    job = RemoteTrainingJob(transport, spec(gpu="auto"), interval=1)
+
+    assert job.run()["status"] == "succeeded"
+    assert any(call.startswith("create:A30:") for call in transport.calls)
+
+
 def test_artifacts_can_be_downloaded(tmp_path) -> None:
     transport = FakeTransport()
     job = RemoteTrainingJob(transport, spec(), interval=1)

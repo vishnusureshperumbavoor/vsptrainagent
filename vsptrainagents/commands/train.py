@@ -107,6 +107,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     try:
         spec = build_spec(args)
         plan = plan_training(spec, args.gpu)
+        spec.gpu = plan.gpu  # concrete GPU: 'auto' must never reach provisioning
     except ValueError as exc:
         error(str(exc))
         return 1

@@ -137,6 +137,24 @@ def test_train_plan_rejects_a_leaky_eval_dataset(tmp_path, capsys) -> None:
     assert "overlap" in output
 
 
+def test_auto_gpu_is_resolved_before_remote_provisioning(tmp_path, monkeypatch) -> None:
+    from vsptrainagents.commands import train as train_cmd
+
+    captured: dict[str, str] = {}
+
+    def fake_remote(spec, _args, _token) -> int:
+        captured["gpu"] = spec.gpu
+        return 0
+
+    monkeypatch.setattr(train_cmd, "_remote_run", fake_remote)
+
+    code = main(["train", "--dataset", write_dataset(tmp_path), "--backend", "jarvis"])
+
+    assert code == 0
+    assert captured["gpu"] != "auto"
+    assert captured["gpu"] in {"A30", "L4", "A100", "RTX6000", "H100"}
+
+
 def test_gpu_parser_accepts_lifecycle_commands() -> None:
     args = build_parser().parse_args(["gpu", "pause", "42"])
 

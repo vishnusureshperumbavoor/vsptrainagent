@@ -18,7 +18,7 @@ from typing import Any
 
 from vsptrainagents import security
 from vsptrainagents.trainers.persona import FAILED_MARKER, SUCCESS_MARKER
-from vsptrainagents.trainers.planner import TrainingSpec
+from vsptrainagents.trainers.planner import TrainingSpec, choose_gpu
 from vsptrainagents.transport import JarvisTransport, TransportError
 
 REMOTE_ROOT = "/home/vsp_train"
@@ -167,8 +167,11 @@ class RemoteTrainingJob:
                 f"active instance {instance.get('machine_id')} is {status or 'not running'}; "
                 "resume it with `vsptrainagents gpu resume` or destroy it first"
             )
-        print(f"Provisioning a {self.spec.gpu} GPU instance...", flush=True)
-        created = self.transport.create(self.spec.gpu, name=f"train-{self.spec.name}")
+        gpu = self.spec.gpu
+        if gpu.lower() == "auto":
+            gpu = choose_gpu(self.spec)
+        print(f"Provisioning a {gpu} GPU instance...", flush=True)
+        created = self.transport.create(gpu, name=f"train-{self.spec.name}")
         self.created = True
         return str(created.get("machine_id"))
 
