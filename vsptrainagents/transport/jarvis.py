@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import posixpath
 import shlex
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -160,8 +161,12 @@ class JarvisTransport:
                 return self.client.exec_jupyter(
                     full_command, instance_id=instance_id, stream=stream
                 )
-            except Exception:  # noqa: BLE001 - fall through to SSH
-                pass
+            except Exception as exc:  # noqa: BLE001 - fall through to SSH, loudly
+                print(
+                    f"[vsptrainagents] Jupyter transport failed ({type(exc).__name__}); "
+                    "falling back to SSH",
+                    file=sys.stderr,
+                )
         return self.client.exec(
             command,
             instance_id=instance_id,
