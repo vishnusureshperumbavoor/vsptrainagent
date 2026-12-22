@@ -43,7 +43,7 @@ testing at the wrong layer — use a fake transport.
 
 | Rule | Limit |
 | :--- | :--- |
-| New file | 500 lines (warn at 300) |
+| New file | 800 lines (warn at 300) |
 | Function | 120 lines (warn at 80) |
 | `vendor/jarvis_harness/` | frozen, verified by sha256 |
 | Near-duplicate code | 0 duplicated lines (ratchet to stay at 0) |

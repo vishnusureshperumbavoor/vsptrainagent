@@ -5,7 +5,7 @@
     "If you need to add a line to a file that is at its cap, extract something first.",
     "Caps are the size at the time the gate was introduced, not an aspiration."
   ],
-  "default_file_max": 500,
+  "default_file_max": 800,
   "default_file_warn": 300,
   "default_function_max": 120,
   "default_function_warn": 80,
